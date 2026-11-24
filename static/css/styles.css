@@ -1,0 +1,10 @@
+/* Custom styles for SecureLab */
+:root {
+    --sl-primary: #2563eb;
+    --sl-primary-hover: #1d4ed8;
+}
+
+body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+

@@ -1,0 +1,10 @@
+Hello {{ user.username }},
+
+Thank you for registering with SecureLab. Please click the link below to verify your email address and activate your account:
+
+{{ activation_url }}
+
+This link will expire in 24 hours.
+
+If you did not register for a SecureLab account, you can safely ignore this email.
+

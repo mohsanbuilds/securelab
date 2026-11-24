@@ -1,0 +1,255 @@
+{% extends 'base.html' %}
+
+{% block title %}Admin Dashboard — SecureLab{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <div class="d-flex align-items-center gap-2">
+            <h2 class="h3 mb-0 fw-bold">Admin Management Console</h2>
+            <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Staff Only</span>
+        </div>
+        <p class="text-muted mb-0">Overview of registered users, uploaded documents, and support messages.</p>
+    </div>
+</div>
+
+<!-- Stats Row -->
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-md-4">
+        <div class="card border-0 shadow-sm p-3">
+            <div class="d-flex align-items-center">
+                <div class="p-3 bg-primary-subtle text-primary rounded-3 me-3">
+                    <i class="bi bi-people-fill fs-4"></i>
+                </div>
+                <div>
+                    <div class="text-muted small">Registered Users</div>
+                    <div class="fs-4 fw-bold">{{ users.count }}</div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-md-4">
+        <div class="card border-0 shadow-sm p-3">
+            <div class="d-flex align-items-center">
+                <div class="p-3 bg-warning-subtle text-warning-emphasis rounded-3 me-3">
+                    <i class="bi bi-file-earmark-arrow-up fs-4"></i>
+                </div>
+                <div>
+                    <div class="text-muted small">Total Uploads</div>
+                    <div class="fs-4 fw-bold">{{ documents.count }}</div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-md-4">
+        <div class="card border-0 shadow-sm p-3">
+            <div class="d-flex align-items-center">
+                <div class="p-3 bg-info-subtle text-info rounded-3 me-3">
+                    <i class="bi bi-envelope-paper-fill fs-4"></i>
+                </div>
+                <div>
+                    <div class="text-muted small">Messages Received</div>
+                    <div class="fs-4 fw-bold">{{ all_messages.count }}</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Nav Tabs for Sections -->
+<ul class="nav nav-tabs mb-4" id="adminTab" role="tablist">
+    <li class="nav-item" role="presentation">
+        <button class="nav-link active fw-semibold" id="documents-tab" data-bs-toggle="tab" data-bs-target="#documents-panel" type="button" role="tab">
+            <i class="bi bi-files me-1"></i> Uploaded Documents ({{ documents.count }})
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link fw-semibold" id="messages-tab" data-bs-toggle="tab" data-bs-target="#messages-panel" type="button" role="tab">
+            <i class="bi bi-chat-left-dots me-1"></i> User Messages ({{ all_messages.count }})
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link fw-semibold" id="users-tab" data-bs-toggle="tab" data-bs-target="#users-panel" type="button" role="tab">
+            <i class="bi bi-person-lines-fill me-1"></i> Registered Users ({{ users.count }})
+        </button>
+    </li>
+</ul>
+
+<div class="tab-content" id="adminTabContent">
+    <!-- Tab 1: Documents -->
+    <div class="tab-pane fade show active" id="documents-panel" role="tabpanel">
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-0">
+                {% if documents %}
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="ps-3">File Name</th>
+                                <th>Uploaded By</th>
+                                <th>Date & Time</th>
+                                <th>Status</th>
+                                <th class="text-end pe-3">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for doc in documents %}
+                            <tr>
+                                <td class="ps-3">
+                                    <div class="d-flex align-items-center">
+                                        <i class="bi bi-file-earmark-text text-secondary fs-5 me-2"></i>
+                                        <span class="fw-medium">{{ doc.original_filename }}</span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <span class="badge bg-light text-dark border">
+                                        <i class="bi bi-person me-1"></i>{{ doc.user.username }}
+                                    </span>
+                                </td>
+                                <td class="text-muted small">{{ doc.uploaded_at|date:"M d, Y H:i" }}</td>
+                                <td>
+                                    {% if doc.status == 'approved' %}
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle">Approved</span>
+                                    {% elif doc.status == 'rejected' %}
+                                        <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Rejected</span>
+                                    {% else %}
+                                        <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Pending Review</span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-end pe-3">
+                                    <a href="{% url 'dashboard:serve_document' doc.pk %}" class="btn btn-sm btn-outline-secondary me-1" title="Download">
+                                        <i class="bi bi-download"></i>
+                                    </a>
+                                    <a href="{% url 'dashboard:update_status' doc.pk %}" class="btn btn-sm btn-outline-primary" title="Update Status">
+                                        <i class="bi bi-pencil-square me-1"></i>Update
+                                    </a>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="text-center py-5 text-muted">
+                    <i class="bi bi-folder-x fs-2"></i>
+                    <p class="mt-2 mb-0">No documents have been uploaded yet.</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 2: Messages -->
+    <div class="tab-pane fade" id="messages-panel" role="tabpanel">
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-0">
+                {% if all_messages %}
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="ps-3">User</th>
+                                <th>Subject</th>
+                                <th>Sent Date</th>
+                                <th>Status</th>
+                                <th class="text-end pe-3">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for msg in all_messages %}
+                            <tr>
+                                <td class="ps-3">
+                                    <span class="fw-semibold">{{ msg.user.username }}</span>
+                                    <div class="text-muted small">{{ msg.user.email|default:"No email" }}</div>
+                                </td>
+                                <td>
+                                    <div class="fw-medium">{{ msg.subject }}</div>
+                                    <small class="text-secondary text-truncate d-block" style="max-width: 320px;">
+                                        {{ msg.body }}
+                                    </small>
+                                </td>
+                                <td class="text-muted small">{{ msg.created_at|date:"M d, Y H:i" }}</td>
+                                <td>
+                                    {% if msg.has_reply %}
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle">
+                                            <i class="bi bi-check2-all me-1"></i>Replied
+                                        </span>
+                                    {% else %}
+                                        <span class="badge bg-danger-subtle text-danger border border-danger-subtle">
+                                            <i class="bi bi-bell-fill me-1"></i>Needs Reply
+                                        </span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-end pe-3">
+                                    <a href="{% url 'dashboard:admin_reply' msg.pk %}" class="btn btn-sm {% if msg.has_reply %}btn-outline-secondary{% else %}btn-primary{% endif %}">
+                                        <i class="bi bi-reply-fill me-1"></i>{% if msg.has_reply %}Edit Reply{% else %}Reply{% endif %}
+                                    </a>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="text-center py-5 text-muted">
+                    <i class="bi bi-chat-square-text fs-2"></i>
+                    <p class="mt-2 mb-0">No messages from users yet.</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 3: Users -->
+    <div class="tab-pane fade" id="users-panel" role="tabpanel">
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="ps-3">User</th>
+                                <th>Email</th>
+                                <th>Joined</th>
+                                <th>Role</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for u in users %}
+                            <tr>
+                                <td class="ps-3">
+                                    <div class="d-flex align-items-center">
+                                        <i class="bi bi-person-circle fs-4 text-secondary me-2"></i>
+                                        <span class="fw-medium">{{ u.username }}</span>
+                                    </div>
+                                </td>
+                                <td>{{ u.email|default:"<span class='text-muted'>None</span>" }}</td>
+                                <td class="text-muted small">{{ u.date_joined|date:"M d, Y H:i" }}</td>
+                                <td>
+                                    {% if u.is_superuser %}
+                                        <span class="badge bg-dark">Superuser</span>
+                                    {% elif u.is_staff %}
+                                        <span class="badge bg-danger">Staff Admin</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary">User</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if u.is_active %}
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle">Active</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary-subtle text-secondary border">Inactive</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+

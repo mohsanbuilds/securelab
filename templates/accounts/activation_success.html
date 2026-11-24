@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+
+{% block title %}Account Activated — SecureLab{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6 col-lg-5">
+        <div class="card p-4 mt-4 text-center shadow-sm">
+            <div class="mb-3">
+                <i class="bi bi-check-circle-fill text-success" style="font-size: 3.5rem;"></i>
+            </div>
+            <h3 class="fw-bold mb-2">Email Verified Successfully!</h3>
+            <p class="text-secondary mb-4">
+                Welcome to SecureLab! Your email has been confirmed and your account is now fully active.
+            </p>
+            <div class="d-grid">
+                <a href="{% url 'accounts:login' %}" class="btn btn-primary py-2 fw-semibold">
+                    <i class="bi bi-box-arrow-in-right me-1"></i>Sign In to Dashboard
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+

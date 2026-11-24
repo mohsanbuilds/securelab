@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+
+{% block title %}Reply to Message — SecureLab{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-7">
+        <div class="card p-4 shadow-sm border-0 mt-3">
+            <div class="d-flex align-items-center mb-3">
+                <a href="{% url 'dashboard:admin_dashboard' %}" class="btn btn-sm btn-light me-2">
+                    <i class="bi bi-arrow-left"></i>
+                </a>
+                <h4 class="mb-0 fw-bold">Reply to User Message</h4>
+            </div>
+
+            <!-- Original message card -->
+            <div class="p-3 bg-light rounded mb-4 border">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="fw-bold text-dark">
+                        <i class="bi bi-person-fill me-1"></i>From: {{ msg.user.username }}
+                    </span>
+                    <span class="text-muted small">{{ msg.created_at|date:"M d, Y H:i" }}</span>
+                </div>
+                <div class="fw-semibold text-primary mb-1">Subject: {{ msg.subject }}</div>
+                <p class="mb-0 text-secondary small">{{ msg.body|linebreaksbr }}</p>
+            </div>
+
+            {% if msg.has_reply %}
+            <div class="alert alert-info py-2 small mb-3">
+                <i class="bi bi-info-circle me-1"></i> Previous reply was sent on {{ msg.replied_at|date:"M d, Y H:i" }}. Updating below will overwrite it.
+            </div>
+            {% endif %}
+
+            <form method="post">
+                {% csrf_token %}
+                <div class="mb-4">
+                    <label for="{{ form.reply.id_for_label }}" class="form-label fw-medium">Your Reply</label>
+                    <textarea name="reply" id="{{ form.reply.id_for_label }}" class="form-control" rows="5" placeholder="Type your response to the user..." required>{% if msg.admin_reply %}{{ msg.admin_reply }}{% endif %}</textarea>
+                    {% if form.reply.errors %}
+                    <div class="text-danger small mt-1">
+                        {% for error in form.reply.errors %}{{ error }}{% endfor %}
+                    </div>
+                    {% endif %}
+                </div>
+
+                <div class="d-grid gap-2">
+                    <button type="submit" class="btn btn-primary py-2 fw-medium">
+                        <i class="bi bi-send-check-fill me-1"></i> Send Reply
+                    </button>
+                    <a href="{% url 'dashboard:admin_dashboard' %}" class="btn btn-light py-2">Cancel</a>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+

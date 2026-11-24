@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+
+{% block title %}Register — SecureLab{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-5">
+        <div class="card p-4 mt-4 shadow-sm">
+            <h3 class="text-center mb-2 fw-bold">Create Account</h3>
+            <p class="text-center text-muted small mb-4">
+                Sign up to access SecureLab. We'll send a confirmation link to your email.
+            </p>
+            <form method="post">
+                {% csrf_token %}
+                {% for field in form %}
+                <div class="mb-3">
+                    <label for="{{ field.id_for_label }}" class="form-label fw-medium">{{ field.label }}</label>
+                    {{ field }}
+                    {% if field.errors %}
+                    <div class="text-danger small mt-1">
+                        {% for error in field.errors %}
+                            <div><i class="bi bi-exclamation-circle me-1"></i>{{ error }}</div>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+                    {% if field.help_text %}
+                    <div class="form-text small text-muted">{{ field.help_text }}</div>
+                    {% endif %}
+                </div>
+                {% endfor %}
+                <button type="submit" class="btn btn-primary w-100 mb-3 py-2 fw-semibold">
+                    <i class="bi bi-person-plus-fill me-1"></i>Create Account
+                </button>
+            </form>
+            <div class="text-center pt-2 border-top">
+                <a href="{% url 'accounts:login' %}" class="small text-decoration-none">
+                    Already have an account? Sign in
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
