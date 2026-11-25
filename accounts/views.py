@@ -1,14 +1,15 @@
 import logging
 from django.shortcuts import render, redirect
 from django.contrib import messages
+from django.contrib.auth import authenticate, login as auth_login
 from django.contrib.auth.models import User
-from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
+from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode, url_has_allowed_host_and_scheme
 from django.utils.encoding import force_bytes, force_str
 from django.core.mail import send_mail
 from django.template.loader import render_to_string
 from django.conf import settings
 
-from .forms import RegistrationForm, ResendVerificationForm
+from .forms import RegistrationForm, ResendVerificationForm, AdminLoginForm
 from .tokens import account_activation_token
 
 logger = logging.getLogger(__name__)
@@ -163,3 +164,64 @@ def resend_verification(request):
         form = ResendVerificationForm()
 
     return render(request, 'accounts/resend_verification.html', {'form': form})
+
+
+def _get_safe_admin_redirect(request):
+    """Return a safe admin-panel next URL if present, else the admin dashboard."""
+    next_url = request.POST.get('next') or request.GET.get('next', '')
+    if (
+        next_url
+        and url_has_allowed_host_and_scheme(
+            url=next_url,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        )
+        and next_url.startswith('/dashboard/admin-panel/')
+    ):
+        return next_url
+    return 'dashboard:admin_dashboard'
+
+
+def admin_login(request):
+    """
+    Dedicated administrator sign-in page.
+
+    Rules enforced here (backend — not just frontend):
+    - If the requesting user is already authenticated AND is staff, go straight
+      to the admin panel (avoids a redirect loop for staff users).
+    - If the requesting user is already authenticated but is NOT staff, keep them
+      on this page with an explicit notice (no redirect loop and no leaked
+      session messages) so they can sign in with an admin account or return
+      to the user dashboard.
+    - After successful authentication, only staff users are admitted; ordinary
+      users receive a clear rejection message and are NOT logged in.
+    """
+    if request.user.is_authenticated and request.user.is_staff:
+        return redirect(_get_safe_admin_redirect(request))
+
+    non_staff_authenticated = (
+        request.user.is_authenticated and not request.user.is_staff
+    )
+    next_url = request.POST.get('next') or request.GET.get('next', '')
+
+    if request.method == 'POST':
+        form = AdminLoginForm(request, data=request.POST)
+        if form.is_valid():
+            user = form.get_user()
+            if user.is_staff:
+                auth_login(request, user)
+                return redirect(_get_safe_admin_redirect(request))
+            # Defense-in-depth fallback (AdminLoginForm.confirm_login_allowed also blocks non-staff)
+            form.add_error(
+                None,
+                'Access denied. This portal is restricted to administrator accounts only. '
+                'Your account does not have administrator privileges.',
+            )
+    else:
+        form = AdminLoginForm(request)
+
+    return render(request, 'accounts/admin_login.html', {
+        'form': form,
+        'non_staff_authenticated': non_staff_authenticated,
+        'next': next_url,
+    })

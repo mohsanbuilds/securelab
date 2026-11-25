@@ -71,15 +71,15 @@ class DashboardSecurityAndIsolationTests(TestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_non_staff_blocked_from_admin_dashboard(self):
-        """Regular user attempting to visit admin dashboard is redirected to login."""
+        """Regular user attempting to visit admin dashboard is redirected to admin login."""
         client_a = Client()
         client_a.login(username='user_alice', password='Password123!')
 
         admin_url = reverse('dashboard:admin_dashboard')
         response = client_a.get(admin_url)
-        # user_passes_test redirects to login_url when false
+        # user_passes_test redirects to admin login_url when false
         self.assertEqual(response.status_code, 302)
-        self.assertIn('/accounts/login/', response.url)
+        self.assertIn('/accounts/admin-login/', response.url)
 
     def test_staff_allowed_in_admin_dashboard(self):
         """Staff member can access admin dashboard."""

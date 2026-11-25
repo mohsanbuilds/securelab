@@ -109,3 +109,34 @@ class ResendVerificationForm(forms.Form):
 
     def clean_email(self):
         return self.cleaned_data.get('email', '').strip().lower()
+
+
+class AdminLoginForm(AuthenticationForm):
+    """
+    Authentication form for the administrator-only login portal.
+
+    Rejects non-staff accounts cleanly during form validation so ordinary
+    users cannot establish an admin session through this portal.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['username'].widget.attrs.update({
+            'class': 'form-control',
+            'placeholder': 'Administrator username',
+            'autocomplete': 'username',
+        })
+        self.fields['password'].widget.attrs.update({
+            'class': 'form-control',
+            'placeholder': 'Administrator password',
+            'autocomplete': 'current-password',
+        })
+
+    def confirm_login_allowed(self, user):
+        super().confirm_login_allowed(user)
+        if not user.is_staff:
+            raise ValidationError(
+                'Access denied. This portal is restricted to administrator accounts only. '
+                'Your account does not have administrator privileges.',
+                code='not_staff',
+            )

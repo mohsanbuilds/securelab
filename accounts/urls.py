@@ -21,6 +21,9 @@ urlpatterns = [
     ), name='login'),
     path('logout/', auth_views.LogoutView.as_view(), name='logout'),
 
+    # Administrator-only login portal
+    path('admin-login/', views.admin_login, name='admin_login'),
+
     # Password Reset (Django built-in secure flow)
     path('password-reset/', auth_views.PasswordResetView.as_view(
         template_name='accounts/password_reset.html',

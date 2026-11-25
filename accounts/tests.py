@@ -179,3 +179,162 @@ class AccountsEmailVerificationAndAuthTests(TestCase):
         })
         self.assertEqual(new_login.status_code, 302)
         self.assertIn('_auth_user_id', self.client.session)
+
+
+class AdminLoginTests(TestCase):
+    """Tests for the dedicated administrator login portal at /accounts/admin-login/."""
+
+    def setUp(self):
+        self.client = Client()
+        self.admin_login_url = reverse('accounts:admin_login')
+        self.admin_panel_url = reverse('dashboard:admin_dashboard')
+        self.user_login_url = reverse('accounts:login')
+
+        # Staff (admin) account
+        self.admin_user = User.objects.create_user(
+            username='adminstaff',
+            email='admin@example.com',
+            password='AdminPass123!',
+            is_active=True,
+            is_staff=True,
+        )
+        # Regular (non-staff) account
+        self.regular_user = User.objects.create_user(
+            username='regularjoe',
+            email='joe@example.com',
+            password='UserPass123!',
+            is_active=True,
+            is_staff=False,
+        )
+
+    # ── GET ──────────────────────────────────────────────────────────────────
+
+    def test_admin_login_page_renders_for_anonymous_user(self):
+        """GET /accounts/admin-login/ returns 200 for unauthenticated visitors."""
+        response = self.client.get(self.admin_login_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Administrator Portal')
+        self.assertContains(response, 'Sign In to Admin Portal')
+
+    # ── Successful admin login ────────────────────────────────────────────────
+
+    def test_staff_user_can_log_in_via_admin_portal_and_lands_on_admin_panel(self):
+        """A valid staff account reaches /dashboard/admin-panel/ after login."""
+        response = self.client.post(self.admin_login_url, {
+            'username': 'adminstaff',
+            'password': 'AdminPass123!',
+        })
+        self.assertRedirects(response, self.admin_panel_url)
+        self.assertIn('_auth_user_id', self.client.session)
+        self.assertEqual(int(self.client.session['_auth_user_id']), self.admin_user.pk)
+
+    # ── Non-staff rejection ───────────────────────────────────────────────────
+
+    def test_non_staff_user_is_rejected_with_clear_error(self):
+        """A regular user posting correct credentials is rejected and NOT logged in."""
+        response = self.client.post(self.admin_login_url, {
+            'username': 'regularjoe',
+            'password': 'UserPass123!',
+        })
+        # Page re-renders (200) — user is not redirected to admin panel
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertContains(response, 'Access denied')
+
+    # ── Bad credentials ───────────────────────────────────────────────────────
+
+    def test_wrong_password_shows_error_and_does_not_log_in(self):
+        """Bad credentials show an error and no session is created."""
+        response = self.client.post(self.admin_login_url, {
+            'username': 'adminstaff',
+            'password': 'WrongPassword!',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    # ── Admin panel access control ────────────────────────────────────────────
+
+    def test_admin_panel_redirects_anonymous_to_admin_login(self):
+        """An unauthenticated request to /dashboard/admin-panel/ redirects to admin login."""
+        response = self.client.get(self.admin_panel_url)
+        # Django @user_passes_test with custom login_url redirects to that URL
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('/accounts/admin-login/', response['Location'])
+
+    def test_admin_panel_redirects_non_staff_to_admin_login(self):
+        """A logged-in regular user hitting /dashboard/admin-panel/ is sent to admin login."""
+        self.client.login(username='regularjoe', password='UserPass123!')
+        response = self.client.get(self.admin_panel_url)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('/accounts/admin-login/', response['Location'])
+
+    def test_admin_panel_accessible_to_staff_user(self):
+        """A logged-in staff user can access /dashboard/admin-panel/ directly."""
+        self.client.login(username='adminstaff', password='AdminPass123!')
+        response = self.client.get(self.admin_panel_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Admin Management Console')
+
+    # ── Loop-prevention (already-authenticated visitors) ─────────────────────
+
+    def test_logged_in_staff_visiting_admin_login_redirects_to_panel(self):
+        """An already-authenticated staff user is forwarded straight to the admin panel."""
+        self.client.login(username='adminstaff', password='AdminPass123!')
+        response = self.client.get(self.admin_login_url)
+        self.assertRedirects(response, self.admin_panel_url)
+
+    def test_logged_in_regular_user_visiting_admin_login_sees_access_error(self):
+        """
+        An authenticated regular user visiting the admin login page sees an
+        'access denied' / regular-user notice on the page and is NOT redirected
+        to their own dashboard (no loop).
+        """
+        self.client.login(username='regularjoe', password='UserPass123!')
+        response = self.client.get(self.admin_login_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'regular user')
+
+    def test_logged_in_regular_user_can_switch_to_staff_via_admin_login(self):
+        """
+        If an already-authenticated regular user enters valid staff credentials
+        on the admin login page, they are switched to the staff session and
+        redirected cleanly to the admin panel without leftover error messages.
+        """
+        self.client.login(username='regularjoe', password='UserPass123!')
+        response = self.client.post(
+            self.admin_login_url,
+            {'username': 'adminstaff', 'password': 'AdminPass123!'},
+            follow=True,
+        )
+        self.assertRedirects(response, self.admin_panel_url)
+        self.assertEqual(int(self.client.session['_auth_user_id']), self.admin_user.pk)
+        self.assertNotContains(response, 'regular user')
+
+    def test_non_admin_next_parameter_does_not_bypass_admin_panel_redirect(self):
+        """Admin login redirects to /dashboard/admin-panel/ even if ?next=/dashboard/ is supplied."""
+        response = self.client.post(
+            f'{self.admin_login_url}?next=/dashboard/',
+            {'username': 'adminstaff', 'password': 'AdminPass123!'},
+        )
+        self.assertRedirects(response, self.admin_panel_url)
+
+    def test_admin_sub_views_redirect_non_staff_to_admin_login(self):
+        """Admin reply and status update views enforce is_staff and redirect to admin login."""
+        self.client.login(username='regularjoe', password='UserPass123!')
+        reply_resp = self.client.get(reverse('dashboard:admin_reply', kwargs={'pk': 1}))
+        status_resp = self.client.get(reverse('dashboard:update_status', kwargs={'pk': 1}))
+        self.assertEqual(reply_resp.status_code, 302)
+        self.assertIn('/accounts/admin-login/', reply_resp['Location'])
+        self.assertEqual(status_resp.status_code, 302)
+        self.assertIn('/accounts/admin-login/', status_resp['Location'])
+
+    # ── Normal user login unaffected ──────────────────────────────────────────
+
+    def test_normal_login_still_works_for_regular_user(self):
+        """The standard /accounts/login/ still authenticates ordinary users."""
+        response = self.client.post(self.user_login_url, {
+            'username': 'regularjoe',
+            'password': 'UserPass123!',
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('_auth_user_id', self.client.session)

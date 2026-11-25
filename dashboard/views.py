@@ -15,8 +15,8 @@ from .forms import (
 
 
 def is_admin(user):
-    """Check if user is a staff member / administrator."""
-    return user.is_staff
+    """Check if user is an authenticated staff member / administrator."""
+    return user.is_authenticated and user.is_staff
 
 
 # ──────────────────────────────────────────────
@@ -85,8 +85,8 @@ def serve_document(request, pk):
 #  Admin dashboard views
 # ──────────────────────────────────────────────
 
-@login_required
-@user_passes_test(is_admin, login_url='/accounts/login/')
+@login_required(login_url='/accounts/admin-login/')
+@user_passes_test(is_admin, login_url='/accounts/admin-login/')
 def admin_dashboard(request):
     """Admin overview — users, documents, messages."""
     users = User.objects.all().order_by('-date_joined')
@@ -99,8 +99,8 @@ def admin_dashboard(request):
     })
 
 
-@login_required
-@user_passes_test(is_admin, login_url='/accounts/login/')
+@login_required(login_url='/accounts/admin-login/')
+@user_passes_test(is_admin, login_url='/accounts/admin-login/')
 def admin_reply(request, pk):
     """Admin replies to a user message."""
     msg = get_object_or_404(Message, pk=pk)
@@ -118,8 +118,8 @@ def admin_reply(request, pk):
     return render(request, 'dashboard/admin_reply.html', {'msg': msg, 'form': form})
 
 
-@login_required
-@user_passes_test(is_admin, login_url='/accounts/login/')
+@login_required(login_url='/accounts/admin-login/')
+@user_passes_test(is_admin, login_url='/accounts/admin-login/')
 def update_document_status(request, pk):
     """Admin updates the status of an uploaded document."""
     doc = get_object_or_404(Document, pk=pk)
