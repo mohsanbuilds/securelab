@@ -6,8 +6,8 @@ Loads sensitive values from environment variables via python-dotenv.
 
 import os
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs, unquote
 from dotenv import load_dotenv
+import dj_database_url
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -109,39 +109,22 @@ WSGI_APPLICATION = 'securelab.wsgi.application'
 
 database_url = os.environ.get('DATABASE_URL')
 conn_max_age = int(os.environ.get('CONN_MAX_AGE', '60' if not DEBUG else '0'))
-db_sslmode = os.environ.get('DB_SSLMODE', '')
 
 if database_url:
-    # Managed PostgreSQL connection URL (e.g. AWS RDS, Neon, Supabase, Render, Railway)
-    parsed_db = urlparse(database_url)
-    db_engine = os.environ.get('DB_ENGINE', 'django.db.backends.postgresql')
-    if parsed_db.scheme in ('postgres', 'postgresql'):
-        db_engine = 'django.db.backends.postgresql'
-    elif parsed_db.scheme == 'sqlite':
-        db_engine = 'django.db.backends.sqlite3'
-
-    query_params = parse_qs(parsed_db.query)
-    ssl_mode_param = query_params.get('sslmode', [db_sslmode])[0] if (query_params.get('sslmode') or db_sslmode) else None
-
-    db_options = {}
-    if ssl_mode_param:
-        db_options['sslmode'] = ssl_mode_param
-
+    # Managed PostgreSQL (Neon, Supabase, RDS, etc.) parsed via dj-database-url
+    # ssl_require=True automatically enforces SSL (sslmode='require') for Neon
     DATABASES = {
-        'default': {
-            'ENGINE': db_engine,
-            'NAME': unquote(parsed_db.path.lstrip('/')),
-            'USER': unquote(parsed_db.username or ''),
-            'PASSWORD': unquote(parsed_db.password or ''),
-            'HOST': parsed_db.hostname or 'localhost',
-            'PORT': str(parsed_db.port or '5432'),
-            'CONN_MAX_AGE': conn_max_age,
-            'OPTIONS': db_options,
-        }
+        'default': dj_database_url.config(
+            env='DATABASE_URL',
+            conn_max_age=conn_max_age,
+            conn_health_checks=True,
+            ssl_require=True,
+        )
     }
 else:
     # Discrete connection parameters (preserves existing local configuration)
     db_options = {}
+    db_sslmode = os.environ.get('DB_SSLMODE', '')
     if db_sslmode:
         db_options['sslmode'] = db_sslmode
 
@@ -202,20 +185,91 @@ LOGOUT_REDIRECT_URL = '/accounts/login/'
 
 # ----- Email -----
 
-EMAIL_BACKEND = os.environ.get(
-    'EMAIL_BACKEND',
-    'django.core.mail.backends.smtp.EmailBackend',
-)
-EMAIL_HOST = os.environ.get('EMAIL_HOST', 'smtp.gmail.com')
-EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
-EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'True').lower() in ('true', '1', 'yes')
-EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
-EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
-DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL') or (
-    f"SecureLab <{EMAIL_HOST_USER}>" if EMAIL_HOST_USER else 'webmaster@localhost'
-)
-SERVER_EMAIL = EMAIL_HOST_USER or 'webmaster@localhost'
-EMAIL_TIMEOUT = 15
+
+def _env_str(env, name, default=''):
+    """Read a stripped env var string (unwrapping matching outer quotes), or default if blank."""
+    value = env.get(name)
+    if value is None:
+        return default
+    cleaned = str(value).strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+        cleaned = cleaned[1:-1].strip()
+    return cleaned if cleaned else default
+
+
+def _env_bool(env, name, default=False):
+    """Parse a boolean environment variable safely."""
+    cleaned = _env_str(env, name, '')
+    if not cleaned:
+        return default
+    normalized = cleaned.lower()
+    if normalized in ('true', '1', 'yes', 'on'):
+        return True
+    if normalized in ('false', '0', 'no', 'off'):
+        return False
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured(f'Invalid boolean value for environment variable {name}.')
+
+
+def _env_int(env, name, default):
+    """Parse an integer environment variable safely."""
+    cleaned = _env_str(env, name, '')
+    if not cleaned:
+        return default
+    try:
+        return int(cleaned)
+    except ValueError as exc:
+        from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured(f'Invalid integer value for environment variable {name}.') from exc
+
+
+def build_email_settings(env):
+    """Resolve SMTP and sender settings cleanly from environment variables."""
+    email_backend = _env_str(
+        env,
+        'EMAIL_BACKEND',
+        'django.core.mail.backends.smtp.EmailBackend',
+    )
+    email_host = _env_str(env, 'EMAIL_HOST', 'smtp.gmail.com')
+    email_port = _env_int(env, 'EMAIL_PORT', 587)
+    email_use_tls = _env_bool(env, 'EMAIL_USE_TLS', True)
+    email_host_user = _env_str(env, 'EMAIL_HOST_USER', '')
+    email_host_password = (env.get('EMAIL_HOST_PASSWORD') or '').strip()
+
+    raw_default_from = _env_str(env, 'DEFAULT_FROM_EMAIL', '')
+    if raw_default_from and raw_default_from.lower() != 'webmaster@localhost':
+        default_from_email = raw_default_from
+    elif email_host_user:
+        default_from_email = f'SecureLab <{email_host_user}>'
+    else:
+        default_from_email = 'SecureLab <noreply@securelab.local>'
+
+    server_email = email_host_user or default_from_email
+    email_timeout = _env_int(env, 'EMAIL_TIMEOUT', 15)
+
+    return {
+        'EMAIL_BACKEND': email_backend,
+        'EMAIL_HOST': email_host,
+        'EMAIL_PORT': email_port,
+        'EMAIL_USE_TLS': email_use_tls,
+        'EMAIL_HOST_USER': email_host_user,
+        'EMAIL_HOST_PASSWORD': email_host_password,
+        'DEFAULT_FROM_EMAIL': default_from_email,
+        'SERVER_EMAIL': server_email,
+        'EMAIL_TIMEOUT': email_timeout,
+    }
+
+
+_email_cfg = build_email_settings(os.environ)
+EMAIL_BACKEND = _email_cfg['EMAIL_BACKEND']
+EMAIL_HOST = _email_cfg['EMAIL_HOST']
+EMAIL_PORT = _email_cfg['EMAIL_PORT']
+EMAIL_USE_TLS = _email_cfg['EMAIL_USE_TLS']
+EMAIL_HOST_USER = _email_cfg['EMAIL_HOST_USER']
+EMAIL_HOST_PASSWORD = _email_cfg['EMAIL_HOST_PASSWORD']
+DEFAULT_FROM_EMAIL = _email_cfg['DEFAULT_FROM_EMAIL']
+SERVER_EMAIL = _email_cfg['SERVER_EMAIL']
+EMAIL_TIMEOUT = _email_cfg['EMAIL_TIMEOUT']
 
 # Token validity timeout in seconds (24 hours)
 PASSWORD_RESET_TIMEOUT = 86400

@@ -1,12 +1,15 @@
 import re
-from django.test import TestCase, Client, override_settings
+from django.test import TestCase, SimpleTestCase, Client, override_settings
 from django.urls import reverse
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.exceptions import ImproperlyConfigured
 from django.utils.http import urlsafe_base64_encode
 from django.utils.encoding import force_bytes
 
+from accounts.apps import check_email_configuration
 from accounts.tokens import account_activation_token
+from securelab.settings import build_email_settings
 
 
 @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
@@ -513,3 +516,136 @@ class AdminPasswordResetTests(TestCase):
         resp = self.client.get(admin_confirm_url)
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'Invalid or Expired Link')
+
+
+class EmailConfigurationTests(SimpleTestCase):
+    """Tests for Gmail SMTP environment variable parsing and sender resolution."""
+
+    def test_reads_all_seven_email_env_vars_with_proper_types(self):
+        cfg = build_email_settings({
+            'EMAIL_BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+            'EMAIL_HOST': 'smtp.gmail.com',
+            'EMAIL_PORT': '587',
+            'EMAIL_USE_TLS': 'True',
+            'EMAIL_HOST_USER': 'itxmohsin70mpr@gmail.com',
+            'EMAIL_HOST_PASSWORD': 'app-password-placeholder',
+            'DEFAULT_FROM_EMAIL': 'SecureLab <itxmohsin70mpr@gmail.com>',
+        })
+        self.assertEqual(cfg['EMAIL_BACKEND'], 'django.core.mail.backends.smtp.EmailBackend')
+        self.assertEqual(cfg['EMAIL_HOST'], 'smtp.gmail.com')
+        self.assertIs(type(cfg['EMAIL_PORT']), int)
+        self.assertEqual(cfg['EMAIL_PORT'], 587)
+        self.assertIs(type(cfg['EMAIL_USE_TLS']), bool)
+        self.assertTrue(cfg['EMAIL_USE_TLS'])
+        self.assertEqual(cfg['EMAIL_HOST_USER'], 'itxmohsin70mpr@gmail.com')
+        self.assertEqual(cfg['EMAIL_HOST_PASSWORD'], 'app-password-placeholder')
+        self.assertEqual(cfg['DEFAULT_FROM_EMAIL'], 'SecureLab <itxmohsin70mpr@gmail.com>')
+        self.assertEqual(cfg['SERVER_EMAIL'], 'itxmohsin70mpr@gmail.com')
+
+    def test_blank_or_webmaster_default_from_falls_back_to_configured_gmail_user(self):
+        for raw_from in ('', '   ', 'webmaster@localhost'):
+            cfg = build_email_settings({
+                'EMAIL_HOST_USER': 'itxmohsin70mpr@gmail.com',
+                'EMAIL_HOST_PASSWORD': 'app-password-placeholder',
+                'DEFAULT_FROM_EMAIL': raw_from,
+            })
+            self.assertEqual(cfg['DEFAULT_FROM_EMAIL'], 'SecureLab <itxmohsin70mpr@gmail.com>')
+            self.assertNotIn('webmaster@localhost', cfg['DEFAULT_FROM_EMAIL'])
+            self.assertNotIn('webmaster@localhost', cfg['SERVER_EMAIL'])
+
+    def test_handles_empty_defaults_whitespace_and_quotes(self):
+        cfg = build_email_settings({
+            'EMAIL_BACKEND': '',
+            'EMAIL_HOST': ' "smtp.gmail.com" ',
+            'EMAIL_PORT': ' 587 ',
+            'EMAIL_USE_TLS': ' yes ',
+            'EMAIL_HOST_USER': ' itxmohsin70mpr@gmail.com ',
+            'EMAIL_HOST_PASSWORD': '  app-password-placeholder  ',
+        })
+        self.assertEqual(cfg['EMAIL_BACKEND'], 'django.core.mail.backends.smtp.EmailBackend')
+        self.assertEqual(cfg['EMAIL_HOST'], 'smtp.gmail.com')
+        self.assertEqual(cfg['EMAIL_PORT'], 587)
+        self.assertTrue(cfg['EMAIL_USE_TLS'])
+        self.assertEqual(cfg['EMAIL_HOST_USER'], 'itxmohsin70mpr@gmail.com')
+        self.assertEqual(cfg['EMAIL_HOST_PASSWORD'], 'app-password-placeholder')
+
+    def test_boolean_and_port_validation(self):
+        for false_val in ('false', 'False', '0', 'no', 'off'):
+            cfg = build_email_settings({'EMAIL_USE_TLS': false_val})
+            self.assertFalse(cfg['EMAIL_USE_TLS'])
+
+        with self.assertRaises(ImproperlyConfigured):
+            build_email_settings({'EMAIL_PORT': 'not-a-port'})
+
+        with self.assertRaises(ImproperlyConfigured):
+            build_email_settings({'EMAIL_USE_TLS': 'invalid-bool'})
+
+    def test_never_defaults_to_webmaster_at_localhost_when_unconfigured(self):
+        cfg = build_email_settings({})
+        self.assertNotEqual(cfg['DEFAULT_FROM_EMAIL'], 'webmaster@localhost')
+        self.assertNotEqual(cfg['SERVER_EMAIL'], 'webmaster@localhost')
+
+    @override_settings(
+        EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
+        EMAIL_HOST_USER='',
+        EMAIL_HOST_PASSWORD='',
+    )
+    def test_system_check_warns_when_smtp_credentials_missing(self):
+        warnings = check_email_configuration(None)
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0].id, 'accounts.W001')
+        self.assertIn('EMAIL_HOST_USER', warnings[0].msg)
+        self.assertIn('EMAIL_HOST_PASSWORD', warnings[0].msg)
+
+    @override_settings(
+        EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
+        EMAIL_HOST_USER='itxmohsin70mpr@gmail.com',
+        EMAIL_HOST_PASSWORD='configured-placeholder',
+    )
+    def test_system_check_passes_when_smtp_credentials_present(self):
+        self.assertEqual(check_email_configuration(None), [])
+
+
+@override_settings(
+    EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+    DEFAULT_FROM_EMAIL='SecureLab <itxmohsin70mpr@gmail.com>',
+)
+class EmailSenderAddressTests(TestCase):
+    """Verify verification and password-reset flows use settings.DEFAULT_FROM_EMAIL."""
+
+    def setUp(self):
+        self.client = Client()
+        self.staff_user = User.objects.create_user(
+            username='staffsender',
+            email='itxmohsin70mpr@gmail.com',
+            password='StaffPassword123!',
+            is_active=True,
+            is_staff=True,
+        )
+        self.regular_user = User.objects.create_user(
+            username='regularsender',
+            email='regular@example.com',
+            password='RegularPassword123!',
+            is_active=True,
+            is_staff=False,
+        )
+
+    def test_verification_and_reset_emails_use_configured_sender_not_webmaster(self):
+        mail.outbox = []
+        self.client.post(reverse('accounts:register'), {
+            'username': 'newverifyuser',
+            'email': 'newverify@example.com',
+            'password1': 'StrongSecret123!',
+            'password2': 'StrongSecret123!',
+        })
+        self.client.post(reverse('accounts:password_reset'), {
+            'email': 'regular@example.com',
+        })
+        self.client.post(reverse('accounts:admin_password_reset'), {
+            'email': 'itxmohsin70mpr@gmail.com',
+        })
+
+        self.assertEqual(len(mail.outbox), 3)
+        for sent in mail.outbox:
+            self.assertEqual(sent.from_email, 'SecureLab <itxmohsin70mpr@gmail.com>')
+            self.assertNotIn('webmaster@localhost', sent.from_email)
