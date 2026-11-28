@@ -1,7 +1,7 @@
 import logging
 from django.shortcuts import render, redirect
 from django.contrib import messages
-from django.contrib.auth import authenticate, login as auth_login
+from django.contrib.auth import authenticate, login as auth_login, views as auth_views
 from django.contrib.auth.models import User
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode, url_has_allowed_host_and_scheme
 from django.utils.encoding import force_bytes, force_str
@@ -208,13 +208,13 @@ def admin_login(request):
         form = AdminLoginForm(request, data=request.POST)
         if form.is_valid():
             user = form.get_user()
-            if user.is_staff:
+            if user is not None and user.is_active and user.is_staff:
                 auth_login(request, user)
                 return redirect(_get_safe_admin_redirect(request))
-            # Defense-in-depth fallback (AdminLoginForm.confirm_login_allowed also blocks non-staff)
+            # Defense-in-depth fallback (AdminLoginForm also blocks non-staff / inactive)
             form.add_error(
                 None,
-                'Access denied. This portal is restricted to administrator accounts only. '
+                'Access denied. This portal is restricted to active administrator accounts only. '
                 'Your account does not have administrator privileges.',
             )
     else:
@@ -225,3 +225,18 @@ def admin_login(request):
         'non_staff_authenticated': non_staff_authenticated,
         'next': next_url,
     })
+
+
+class AdminPasswordResetConfirmView(auth_views.PasswordResetConfirmView):
+    """
+    Password reset confirmation view restricted to active staff administrators.
+
+    Prevents non-staff or inactive users from using tokens against the
+    administrator password-reset confirm endpoint.
+    """
+
+    def get_user(self, uidb64):
+        user = super().get_user(uidb64)
+        if user is not None and not (user.is_active and user.is_staff):
+            return None
+        return user

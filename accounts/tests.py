@@ -182,7 +182,7 @@ class AccountsEmailVerificationAndAuthTests(TestCase):
 
 
 class AdminLoginTests(TestCase):
-    """Tests for the dedicated administrator login portal at /accounts/admin-login/."""
+    """Tests for the dedicated email-based administrator login portal at /accounts/admin-login/."""
 
     def setUp(self):
         self.client = Client()
@@ -190,12 +190,20 @@ class AdminLoginTests(TestCase):
         self.admin_panel_url = reverse('dashboard:admin_dashboard')
         self.user_login_url = reverse('accounts:login')
 
-        # Staff (admin) account
+        # Active staff (admin) account
         self.admin_user = User.objects.create_user(
             username='adminstaff',
             email='admin@example.com',
             password='AdminPass123!',
             is_active=True,
+            is_staff=True,
+        )
+        # Inactive staff account
+        self.inactive_admin = User.objects.create_user(
+            username='inactiveadmin',
+            email='inactive-admin@example.com',
+            password='AdminPass123!',
+            is_active=False,
             is_staff=True,
         )
         # Regular (non-staff) account
@@ -209,55 +217,71 @@ class AdminLoginTests(TestCase):
 
     # ── GET ──────────────────────────────────────────────────────────────────
 
-    def test_admin_login_page_renders_for_anonymous_user(self):
-        """GET /accounts/admin-login/ returns 200 for unauthenticated visitors."""
+    def test_admin_login_page_renders_email_toggle_and_forgot_password(self):
+        """GET /accounts/admin-login/ renders email field, eye toggle, and Forgot Password link."""
         response = self.client.get(self.admin_login_url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Administrator Portal')
-        self.assertContains(response, 'Sign In to Admin Portal')
+        self.assertContains(response, 'name="email"')
+        self.assertContains(response, 'type="email"')
+        self.assertNotContains(response, 'name="username"')
+        self.assertContains(response, 'id="toggleAdminPassword"')
+        self.assertContains(response, 'aria-label="Show password"')
+        self.assertContains(response, 'aria-pressed="false"')
+        self.assertContains(response, 'bi-eye')
+        self.assertContains(response, reverse('accounts:admin_password_reset'))
+        self.assertContains(response, 'Forgot Password?')
 
     # ── Successful admin login ────────────────────────────────────────────────
 
-    def test_staff_user_can_log_in_via_admin_portal_and_lands_on_admin_panel(self):
-        """A valid staff account reaches /dashboard/admin-panel/ after login."""
+    def test_staff_user_can_log_in_by_email_and_lands_on_admin_panel(self):
+        """An active staff account authenticates via email (case-insensitive) and lands on /dashboard/admin-panel/."""
         response = self.client.post(self.admin_login_url, {
-            'username': 'adminstaff',
+            'email': 'Admin@Example.com',
             'password': 'AdminPass123!',
         })
         self.assertRedirects(response, self.admin_panel_url)
         self.assertIn('_auth_user_id', self.client.session)
         self.assertEqual(int(self.client.session['_auth_user_id']), self.admin_user.pk)
 
-    # ── Non-staff rejection ───────────────────────────────────────────────────
+    # ── Non-staff & inactive rejection ────────────────────────────────────────
 
     def test_non_staff_user_is_rejected_with_clear_error(self):
-        """A regular user posting correct credentials is rejected and NOT logged in."""
+        """A regular user posting correct email/password is rejected and NOT logged in."""
         response = self.client.post(self.admin_login_url, {
-            'username': 'regularjoe',
+            'email': 'joe@example.com',
             'password': 'UserPass123!',
         })
-        # Page re-renders (200) — user is not redirected to admin panel
         self.assertEqual(response.status_code, 200)
         self.assertNotIn('_auth_user_id', self.client.session)
         self.assertContains(response, 'Access denied')
+
+    def test_inactive_staff_user_cannot_log_in(self):
+        """An inactive staff account (is_active=False) is rejected."""
+        response = self.client.post(self.admin_login_url, {
+            'email': 'inactive-admin@example.com',
+            'password': 'AdminPass123!',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('_auth_user_id', self.client.session)
 
     # ── Bad credentials ───────────────────────────────────────────────────────
 
     def test_wrong_password_shows_error_and_does_not_log_in(self):
         """Bad credentials show an error and no session is created."""
         response = self.client.post(self.admin_login_url, {
-            'username': 'adminstaff',
+            'email': 'admin@example.com',
             'password': 'WrongPassword!',
         })
         self.assertEqual(response.status_code, 200)
         self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertContains(response, 'Invalid email address or password')
 
     # ── Admin panel access control ────────────────────────────────────────────
 
     def test_admin_panel_redirects_anonymous_to_admin_login(self):
         """An unauthenticated request to /dashboard/admin-panel/ redirects to admin login."""
         response = self.client.get(self.admin_panel_url)
-        # Django @user_passes_test with custom login_url redirects to that URL
         self.assertEqual(response.status_code, 302)
         self.assertIn('/accounts/admin-login/', response['Location'])
 
@@ -285,9 +309,9 @@ class AdminLoginTests(TestCase):
 
     def test_logged_in_regular_user_visiting_admin_login_sees_access_error(self):
         """
-        An authenticated regular user visiting the admin login page sees an
-        'access denied' / regular-user notice on the page and is NOT redirected
-        to their own dashboard (no loop).
+        An authenticated regular user visiting the admin login page sees a
+        regular-user notice on the page and is NOT redirected to their own
+        dashboard (no loop).
         """
         self.client.login(username='regularjoe', password='UserPass123!')
         response = self.client.get(self.admin_login_url)
@@ -296,14 +320,14 @@ class AdminLoginTests(TestCase):
 
     def test_logged_in_regular_user_can_switch_to_staff_via_admin_login(self):
         """
-        If an already-authenticated regular user enters valid staff credentials
+        If an already-authenticated regular user enters valid staff email/password
         on the admin login page, they are switched to the staff session and
-        redirected cleanly to the admin panel without leftover error messages.
+        redirected cleanly to the admin panel without leftover warning messages.
         """
         self.client.login(username='regularjoe', password='UserPass123!')
         response = self.client.post(
             self.admin_login_url,
-            {'username': 'adminstaff', 'password': 'AdminPass123!'},
+            {'email': 'admin@example.com', 'password': 'AdminPass123!'},
             follow=True,
         )
         self.assertRedirects(response, self.admin_panel_url)
@@ -314,7 +338,7 @@ class AdminLoginTests(TestCase):
         """Admin login redirects to /dashboard/admin-panel/ even if ?next=/dashboard/ is supplied."""
         response = self.client.post(
             f'{self.admin_login_url}?next=/dashboard/',
-            {'username': 'adminstaff', 'password': 'AdminPass123!'},
+            {'email': 'admin@example.com', 'password': 'AdminPass123!'},
         )
         self.assertRedirects(response, self.admin_panel_url)
 
@@ -331,10 +355,161 @@ class AdminLoginTests(TestCase):
     # ── Normal user login unaffected ──────────────────────────────────────────
 
     def test_normal_login_still_works_for_regular_user(self):
-        """The standard /accounts/login/ still authenticates ordinary users."""
+        """The standard /accounts/login/ still authenticates ordinary users by username."""
         response = self.client.post(self.user_login_url, {
             'username': 'regularjoe',
             'password': 'UserPass123!',
         })
         self.assertEqual(response.status_code, 302)
         self.assertIn('_auth_user_id', self.client.session)
+
+
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+class AdminPasswordResetTests(TestCase):
+    """Tests for the separate administrator-only password reset flow."""
+
+    def setUp(self):
+        self.client = Client()
+        self.admin_reset_url = reverse('accounts:admin_password_reset')
+        self.admin_reset_done_url = reverse('accounts:admin_password_reset_done')
+        self.admin_reset_complete_url = reverse('accounts:admin_password_reset_complete')
+        self.admin_login_url = reverse('accounts:admin_login')
+
+        self.admin_user = User.objects.create_user(
+            username='adminstaff',
+            email='admin@example.com',
+            password='OldAdminPassword123!',
+            is_active=True,
+            is_staff=True,
+        )
+        self.inactive_admin = User.objects.create_user(
+            username='inactiveadmin',
+            email='inactive-admin@example.com',
+            password='OldAdminPassword123!',
+            is_active=False,
+            is_staff=True,
+        )
+        self.regular_user = User.objects.create_user(
+            username='regularjoe',
+            email='joe@example.com',
+            password='RegularPassword123!',
+            is_active=True,
+            is_staff=False,
+        )
+
+    def test_admin_password_reset_request_page_renders(self):
+        """GET /accounts/admin-password-reset/ returns 200."""
+        response = self.client.get(self.admin_reset_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Admin Password Reset')
+
+    def test_active_staff_receives_admin_reset_email_and_can_reset_password(self):
+        """
+        Active staff user receives a single-use reset link, sets a new password,
+        logs in at /accounts/admin-login/, and cannot reuse the same token.
+        """
+        mail.outbox = []
+        response = self.client.post(self.admin_reset_url, {
+            'email': 'admin@example.com',
+        })
+        self.assertRedirects(response, self.admin_reset_done_url)
+        self.assertEqual(len(mail.outbox), 1)
+
+        sent_email = mail.outbox[0]
+        self.assertEqual(sent_email.to, ['admin@example.com'])
+        match = re.search(
+            r'/accounts/admin-password-reset-confirm/([^/]+)/([^/]+)/',
+            sent_email.body,
+        )
+        self.assertIsNotNone(match, 'Admin reset link must be present in email body.')
+        uidb64, token = match.group(1), match.group(2)
+
+        confirm_url = reverse(
+            'accounts:admin_password_reset_confirm',
+            kwargs={'uidb64': uidb64, 'token': token},
+        )
+        # First GET stores token in session and redirects to set-password form
+        get_resp = self.client.get(confirm_url)
+        self.assertEqual(get_resp.status_code, 302)
+        set_password_url = get_resp.url
+
+        # Confirm page also renders accessible password visibility toggles
+        form_page = self.client.get(set_password_url)
+        self.assertEqual(form_page.status_code, 200)
+        self.assertContains(form_page, 'js-pw-toggle')
+
+        # Submit new password
+        post_resp = self.client.post(set_password_url, {
+            'new_password1': 'NewAdminSecret987!',
+            'new_password2': 'NewAdminSecret987!',
+        })
+        self.assertRedirects(post_resp, self.admin_reset_complete_url)
+
+        # Old password no longer works
+        old_login = self.client.post(self.admin_login_url, {
+            'email': 'admin@example.com',
+            'password': 'OldAdminPassword123!',
+        })
+        self.assertEqual(old_login.status_code, 200)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+        # New password works
+        new_login = self.client.post(self.admin_login_url, {
+            'email': 'admin@example.com',
+            'password': 'NewAdminSecret987!',
+        })
+        self.assertRedirects(new_login, reverse('dashboard:admin_dashboard'))
+
+        # Token cannot be reused
+        reuse_resp = self.client.get(confirm_url)
+        self.assertEqual(reuse_resp.status_code, 200)
+        self.assertContains(reuse_resp, 'Invalid or Expired Link')
+
+    def test_expired_admin_reset_token_is_rejected(self):
+        """An expired administrator reset token is rejected."""
+        mail.outbox = []
+        self.client.post(self.admin_reset_url, {'email': 'admin@example.com'})
+        self.assertEqual(len(mail.outbox), 1)
+        match = re.search(
+            r'/accounts/admin-password-reset-confirm/([^/]+)/([^/]+)/',
+            mail.outbox[0].body,
+        )
+        confirm_url = reverse(
+            'accounts:admin_password_reset_confirm',
+            kwargs={'uidb64': match.group(1), 'token': match.group(2)},
+        )
+
+        with override_settings(PASSWORD_RESET_TIMEOUT=-1):
+            expired_resp = self.client.get(confirm_url)
+            self.assertEqual(expired_resp.status_code, 200)
+            self.assertContains(expired_resp, 'Invalid or Expired Link')
+
+    def test_non_staff_inactive_and_unknown_emails_send_no_email_and_show_generic_response(self):
+        """
+        Ordinary users, inactive staff, and unknown emails receive NO reset email
+        through the admin reset flow and all get the same generic redirect.
+        """
+        for email in ('joe@example.com', 'inactive-admin@example.com', 'missing@example.com'):
+            mail.outbox = []
+            response = self.client.post(self.admin_reset_url, {'email': email})
+            self.assertRedirects(response, self.admin_reset_done_url)
+            self.assertEqual(len(mail.outbox), 0, f'No admin reset email should be sent for {email}')
+
+    def test_ordinary_user_token_cannot_be_used_on_admin_reset_confirm(self):
+        """A token generated from normal user reset cannot reset a non-staff user on the admin confirm endpoint."""
+        mail.outbox = []
+        self.client.post(reverse('accounts:password_reset'), {'email': 'joe@example.com'})
+        self.assertEqual(len(mail.outbox), 1)
+        match = re.search(
+            r'/accounts/password-reset-confirm/([^/]+)/([^/]+)/',
+            mail.outbox[0].body,
+        )
+        self.assertIsNotNone(match)
+
+        admin_confirm_url = reverse(
+            'accounts:admin_password_reset_confirm',
+            kwargs={'uidb64': match.group(1), 'token': match.group(2)},
+        )
+        resp = self.client.get(admin_confirm_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Invalid or Expired Link')
